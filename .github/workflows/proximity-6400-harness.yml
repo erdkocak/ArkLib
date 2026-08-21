@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - research/proximity-6400-harness
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
