@@ -1,0 +1,143 @@
+name: Yukon Upper Track Bootstrap
+
+on:
+  push:
+    branches:
+      - research/proximity-6400-harness
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v6
+        with:
+          path: harness
+
+      - name: Checkout public challenge source
+        uses: actions/checkout@v6
+        with:
+          repository: proximity-prize/proximity-prize
+          ref: main
+          path: competition
+          fetch-depth: 0
+
+      - name: Install Yukon CLI and collect installed skill
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/artifact"
+          curl -fsSL https://api.yukon.org/yukon/install.sh \
+            -o "$GITHUB_WORKSPACE/artifact/yukon-install.sh"
+          bash "$GITHUB_WORKSPACE/artifact/yukon-install.sh" \
+            >"$GITHUB_WORKSPACE/artifact/install.stdout" \
+            2>"$GITHUB_WORKSPACE/artifact/install.stderr"
+
+          for d in "$HOME/.local/bin" "$HOME/bin" "$HOME/.yukon/bin"; do
+            if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
+          done
+
+          {
+            echo '=== candidate yukon paths ==='
+            find "$HOME" -maxdepth 7 \( -type f -o -type l \) \
+              \( -name yukon -o -iname '*yukon*' -o -iname 'SKILL.md' \) \
+              -print 2>/dev/null | sort
+          } > "$GITHUB_WORKSPACE/artifact/installed-paths.txt"
+
+          YUKON_BIN="$(find "$HOME" -maxdepth 7 -type f -name yukon -perm -111 -print -quit 2>/dev/null || true)"
+          if [ -z "$YUKON_BIN" ]; then YUKON_BIN="$(command -v yukon || true)"; fi
+          echo "$YUKON_BIN" > "$GITHUB_WORKSPACE/artifact/yukon-binary-path.txt"
+
+          if [ -n "$YUKON_BIN" ]; then
+            "$YUKON_BIN" --version > "$GITHUB_WORKSPACE/artifact/yukon-version.txt" 2>&1 || true
+            "$YUKON_BIN" --help > "$GITHUB_WORKSPACE/artifact/yukon-help.txt" 2>&1 || true
+            cp "$YUKON_BIN" "$GITHUB_WORKSPACE/artifact/yukon" || true
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/artifact/skills"
+          while IFS= read -r skill; do
+            case "$skill" in
+              *yukon*|*Yukon*)
+                rel="$(printf '%s' "$skill" | sed 's#^/##; s#/#__#g')"
+                cp "$skill" "$GITHUB_WORKSPACE/artifact/skills/${rel}" || true
+                ;;
+            esac
+          done < <(find "$HOME" -maxdepth 9 -type f -name SKILL.md -print 2>/dev/null)
+
+      - name: Read Yukon skill and attempt untouched upper-track baseline
+        shell: bash
+        run: |
+          set +e
+          ART="$GITHUB_WORKSPACE/artifact"
+          YUKON_BIN="$(cat "$ART/yukon-binary-path.txt" 2>/dev/null)"
+
+          {
+            echo '=== installed Yukon skill files ==='
+            for f in "$ART"/skills/*; do
+              [ -f "$f" ] || continue
+              echo "--- $f"
+              cat "$f"
+            done
+          } > "$ART/yukon-skill.txt" 2>&1
+
+          cd "$GITHUB_WORKSPACE/competition"
+          printf '%s\n' "$PWD" > "$ART/benchmark-workdir.txt"
+          git rev-parse HEAD > "$ART/challenge-head.txt"
+          git status --short > "$ART/status-before.txt"
+
+          if [ -n "$YUKON_BIN" ]; then
+            "$YUKON_BIN" setup --track irs-reduction-threshold-upper \
+              > "$ART/setup.stdout" 2> "$ART/setup.stderr"
+            echo $? > "$ART/setup.exit-code"
+
+            "$YUKON_BIN" run --track irs-reduction-threshold-upper \
+              > "$ART/run.stdout" 2> "$ART/run.stderr"
+            echo $? > "$ART/run.exit-code"
+          else
+            echo 127 > "$ART/setup.exit-code"
+            echo 127 > "$ART/run.exit-code"
+            echo 'Yukon binary not found after installer.' > "$ART/setup.stderr"
+          fi
+
+          git status --short > "$ART/status-after.txt"
+          git diff > "$ART/worktree.diff"
+
+          {
+            echo '=== repository root ==='
+            ls -la
+            echo
+            echo '=== likely benchmark instruction/config files ==='
+            find . -maxdepth 5 -type f \
+              \( -iname 'AGENTS.md' -o -iname 'TASK.md' -o -iname '*instruction*' \
+                 -o -iname '*benchmark*' -o -iname '*track*' -o -iname '*note*' \
+                 -o -iname 'score.txt' -o -iname 'radius.txt' -o -iname 'Solution.lean' \) \
+              -print | sort
+          } > "$ART/repository-inventory.txt" 2>&1
+
+          mkdir -p "$ART/repository-files"
+          while IFS= read -r f; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              ./.git/*) continue ;;
+            esac
+            rel="$(printf '%s' "$f" | sed 's#^./##; s#/#__#g')"
+            cp "$f" "$ART/repository-files/$rel" 2>/dev/null || true
+          done < <(find . -maxdepth 6 -type f \
+            \( -iname 'AGENTS.md' -o -iname 'TASK.md' -o -iname '*instruction*' \
+               -o -iname '*note*' -o -iname 'score.txt' -o -iname 'radius.txt' \
+               -o -iname 'Solution.lean' -o -iname '*.json' \) -print)
+
+          exit 0
+
+      - name: Upload bootstrap evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: yukon-upper-bootstrap
+          path: artifact
+          include-hidden-files: true
+          if-no-files-found: error
