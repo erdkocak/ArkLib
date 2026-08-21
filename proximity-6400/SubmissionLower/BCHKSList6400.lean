@@ -11,7 +11,7 @@ noncomputable def bchksRadius6400 : ℝ≥0 :=
 
 def bchksErrors6400 : ℕ := 76780
 
-def bchksListBound6400 : ℕ := 2 ^ 56
+def bchksListBound6400 : ℕ := 2 ^ 20
 
 private lemma bchks6400_alphabet_card_ge :
     1000000000000 ≤
