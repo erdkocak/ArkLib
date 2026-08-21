@@ -1,0 +1,53 @@
+name: Proximity Prize 64.00 Proof Harness
+
+on:
+  push:
+    branches:
+      - research/proximity-6400-proof
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v6
+        with:
+          path: harness
+
+      - name: Checkout pinned lower-track frontier
+        uses: actions/checkout@v6
+        with:
+          repository: proximity-prize/proximity-prize
+          ref: 19bc7d3e21b2261257e1961acd720b2c395d87e1
+          path: competition
+
+      - name: Overlay 64.00 candidate
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cp -v harness/proximity-6400/SubmissionLower/* \
+            competition/ProximityPrize/SubmissionLower/
+          cp -v harness/proximity-6400/score.txt \
+            competition/ProximityPrize/SubmissionLower/score.txt
+          cp -v harness/proximity-6400/radius.txt \
+            competition/ProximityPrize/SubmissionLower/radius.txt
+
+      - name: Build candidate and audit axioms
+        uses: leanprover/lean-action@v1.3.0
+        with:
+          lake-package-directory: competition
+          build: true
+          build-args: ProximityPrize.SubmissionLower.Solution
+          test: false
+          lint: false
+          use-github-cache: true
+          axiom-audit: true
+          axiom-audit-root: ProximityPrize.Benchmark
